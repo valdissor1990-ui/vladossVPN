@@ -1,8 +1,12 @@
 name: Unit Tests
 
-# Tests remain available manually; do not execute them until explicitly authorized.
+# Tests run on every pull request and on demand.
 on:
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   unit-tests:
@@ -40,6 +44,7 @@ jobs:
             curl -fsSL -o gradle/wrapper/gradle-wrapper.jar \
               https://raw.githubusercontent.com/gradle/gradle/v8.14.8/gradle/wrapper/gradle-wrapper.jar
           fi
+          echo "ad16bca46cb71bb5887c546860d93992aeee35c1fdaf4a242b0a612375d937e0  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
 
       - name: Record exact source revision in license assets
         run: |
