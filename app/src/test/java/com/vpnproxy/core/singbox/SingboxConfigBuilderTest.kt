@@ -86,6 +86,39 @@ class SingboxConfigBuilderTest {
     }
 
     @Test
+    fun multiServerConfigResolvesServerDomainsWithLinkDns() {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(
+            SingboxConfigBuilder.buildMulti(
+                listOf(config("hysteria2", "hy2-secret")),
+                listOf(12001),
+                listOf("192.168.1.1", "fe80::1")
+            )
+        ).jsonObject
+        val dns = root["dns"]!!.jsonObject
+        assertEquals("probe-dns", dns["final"]!!.jsonPrimitive.content)
+        assertEquals(
+            "probe-dns",
+            root["route"]!!.jsonObject["default_domain_resolver"]!!.jsonPrimitive.content
+        )
+        val servers = dns["servers"]!!.jsonArray
+        assertEquals(1, servers.size)
+        assertEquals("192.168.1.1", servers[0].jsonObject["server"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun multiServerConfigFallsBackToPublicDnsWhenLinkHasNone() {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(
+            SingboxConfigBuilder.buildMulti(
+                listOf(config("hysteria2", "hy2-secret")),
+                listOf(12001),
+                listOf("fe80::1")
+            )
+        ).jsonObject
+        val servers = root["dns"]!!.jsonObject["servers"]!!.jsonArray
+        assertEquals("1.1.1.1", servers[0].jsonObject["server"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun multiServerConfigPinsEachInboundToItsOwnOutbound() {
         val hy2 = config("hysteria2", "hy2-secret")
         val tuic = config("tuic", "tuic-secret")

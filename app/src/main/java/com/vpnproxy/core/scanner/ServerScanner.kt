@@ -194,10 +194,12 @@ class ServerScanner @Inject constructor(
         logCollector.info(TAG, "All scanner background work cancelled: $reason")
     }
 
-    suspend fun scanAfterSubscriptionUpdate(configs: List<ParsedConfig>): List<ScoredServer> {
+    suspend fun scanAfterSubscriptionUpdate(configs: List<ParsedConfig>, full: Boolean = false): List<ScoredServer> {
         val currentKeys = configs.map(::scanKey).toSet()
         _scannedServers.value = _scannedServers.value.filter { scanKey(it.config) in currentKeys }
-        return scanForConnection(configs)
+        // The subscriptions screen reports a total, so it must never publish the partial
+        // early-stop result of a connection preflight as if every profile had been checked.
+        return if (full) scanAll(configs) else scanForConnection(configs)
     }
 
     suspend fun scanForConnection(
@@ -268,8 +270,14 @@ class ServerScanner @Inject constructor(
             activeScanJob = currentCoroutineContext()[Job]
             val probeConfigs = buildProbeCandidates(unique.filterNot { autoSwitcher.isBlacklisted(it) }, "connection_preflight")
             val resultByKey = linkedMapOf<String, ScoredServer>()
+            // A preflight only probes enough profiles to connect. Keep the already known
+            // results for display, but strip evidence: unprobed profiles must not be
+            // selected as if they had just answered.
+            val previousByKey = _scannedServers.value.associateBy { scanKey(it.config) }
             unique.forEach { config ->
-                resultByKey[scanKey(config)] = if (config.isValid()) ScoredServer(config, Long.MAX_VALUE, 0f, -1f, 0f) else unavailable(config)
+                val key = scanKey(config)
+                resultByKey[key] = previousByKey[key]?.copy(config = config, evidence = null)
+                    ?: if (config.isValid()) ScoredServer(config, Long.MAX_VALUE, 0f, -1f, 0f) else unavailable(config)
             }
             _scannedServers.value = sortForCurrentNetwork(resultByKey.values.toList())
             var probedCount = 0
@@ -294,7 +302,10 @@ class ServerScanner @Inject constructor(
             val networkAtCompletion = autoSwitcher.currentNetworkSnapshot()
             val networkStillCurrent = networkSnapshot.sameNetwork(networkAtCompletion)
             if (scanGeneration.get() == generationForScan) {
-                val reachableCount = results.count { it.successRate > 0.5f && it.latencyMs != Long.MAX_VALUE }
+                val reachableCount = results.count {
+                    it.successRate > 0.5f && it.latencyMs != Long.MAX_VALUE &&
+                        it.evidence?.isFresh(networkAtCompletion, maxAgeMs = CONNECTION_SCAN_REUSE_MAX_AGE_MS) == true
+                }
                 val complete = probedCount >= probeConfigs.size &&
                     unique.none { autoSwitcher.isBlacklisted(it) } &&
                     networkStillCurrent
@@ -375,6 +386,15 @@ class ServerScanner @Inject constructor(
 
     fun availableServers(): List<ScoredServer> = sortForCurrentNetwork(_scannedServers.value)
 
+    /** Profiles that answered a probe in this session on the current physical network. */
+    fun freshlyVerifiedServers(): List<ScoredServer> {
+        val network = autoSwitcher.currentNetworkSnapshot()
+        return availableServers().filter {
+            it.successRate > 0.5f && it.latencyMs != Long.MAX_VALUE &&
+                it.evidence?.isFresh(network, maxAgeMs = CONNECTION_SCAN_REUSE_MAX_AGE_MS) == true
+        }
+    }
+
     fun sortForCurrentNetwork(servers: List<ScoredServer>): List<ScoredServer> {
         val network = autoSwitcher.currentNetworkSnapshot()
         val bucket = network.bucket
@@ -445,7 +465,7 @@ class ServerScanner @Inject constructor(
                 if (!scanCache().contains("server_${key}_latency")) return@forEach
                 restoredByKey[scanKey(config)] = ScoredServer(
                     config = config,
-                    latencyMs = Long.MAX_VALUE,
+                    latencyMs = scanCache().getLong("server_${key}_latency", Long.MAX_VALUE),
                     speedMbps = 0f,
                     successRate = scanCache().getFloat("server_${key}_success", 0f),
                     score = 0f,
@@ -475,7 +495,9 @@ class ServerScanner @Inject constructor(
     private fun persistScanResults(results: List<ScoredServer>) {
         val editor = scanCache().edit()
         scanCache().all.keys.filter { it.startsWith("server_") }.forEach { key -> editor.remove(key) }
-        results.forEach { server ->
+        // Only freshly probed profiles belong in the cache; preserved/restored entries carry
+        // no evidence and would otherwise re-enter as "verified" with a new timestamp.
+        results.filter { it.evidence != null }.forEach { server ->
             val key = cacheKey(server.config)
             editor.putLong("server_${key}_latency", server.latencyMs)
                 .putFloat("server_${key}_speed", server.speedMbps)

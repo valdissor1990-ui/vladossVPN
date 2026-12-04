@@ -846,10 +846,8 @@ class HomeViewModel @Inject constructor(
                 }
                 val reachableResults = if (reachable == null) {
                     // A timeout does not mean every profile is dead: the scanner publishes
-                    // each measured batch, so reuse the partially verified profiles.
-                    val partial = serverScanner.availableServers()
-                        .filter { it.successRate > 0.5f && it.latencyMs != Long.MAX_VALUE }
-                        .sorted()
+                    // each measured batch, so reuse only the profiles freshly verified here.
+                    val partial = serverScanner.freshlyVerifiedServers().sorted()
                     if (partial.isEmpty()) {
                         failConnectIfCurrent(
                             traceId,
