@@ -116,17 +116,17 @@ class SubscriptionsViewModel @Inject constructor(
                 }
                 repository.refreshAll()
                 val merged = jsonConfigRepository.allConfigsIncluding(repository.getAllConfigs())
-                val scanResults = serverScanner.scanAfterSubscriptionUpdate(merged)
-                val tcpResponsiveCount = scanResults.count { it.successRate > 0.5f }
+                val scanResults = serverScanner.scanAfterSubscriptionUpdate(merged, full = true)
+                val verifiedCount = scanResults.count { it.successRate > 0.5f && it.latencyMs != Long.MAX_VALUE }
                 _message.value = when {
                     scanResults.isEmpty() ->
                         "Не удалось получить серверы. Проверьте сеть или повторите позже — подписка сохранена."
                     else ->
-                        "Профилей: ${scanResults.size}; TCP-порт ответил у $tcpResponsiveCount. Это не подтверждает работу VPN."
+                        "Профилей: ${scanResults.size}; проверку через VPN-профиль прошли $verifiedCount."
                 }
                 logCollector.info(
                     "SubscriptionsVM",
-                    "Refreshed and scanned: tcpResponsive=$tcpResponsiveCount; scannedUnique=${scanResults.size}"
+                    "Refreshed and scanned: verified=$verifiedCount; scannedUnique=${scanResults.size}"
                 )
             } catch (c: CancellationException) {
                 throw c

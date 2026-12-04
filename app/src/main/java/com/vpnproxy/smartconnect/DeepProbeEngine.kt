@@ -1,6 +1,7 @@
 package com.vpnproxy.smartconnect
 
 import android.content.Context
+import android.net.ConnectivityManager
 import com.vpnproxy.core.ping.TcpConnectOutcome
 import com.vpnproxy.core.ping.TcpConnectProbe
 import com.vpnproxy.core.singbox.SingboxConfigBuilder
@@ -217,7 +218,7 @@ class DeepProbeEngine @Inject constructor(
             }
             checkProbeActive(probeGeneration)
             val ports = allocatePorts(configs.size)
-            val configJson = SingboxConfigBuilder.buildMulti(configs, ports)
+            val configJson = SingboxConfigBuilder.buildMulti(configs, ports, systemDnsServers())
             checkProbeActive(probeGeneration)
             check(!VpnProxyService.isRunning.value && !VpnProxyService.isCoreTransitioning.value) {
                 "VPN начал запускаться до начала проверки профилей"
@@ -335,7 +336,7 @@ class DeepProbeEngine @Inject constructor(
             checkProbeActive(probeGeneration)
 
             val ports = allocatePorts(configs.size)
-            val configJson = SingboxConfigBuilder.buildMulti(configs, ports)
+            val configJson = SingboxConfigBuilder.buildMulti(configs, ports, systemDnsServers())
             checkProbeActive(probeGeneration)
             check(!VpnProxyService.isRunning.value && !VpnProxyService.isCoreTransitioning.value) { "Отключите VPN и дождитесь полной остановки ядра для глубокого анализа" }
             checkProbeActive(probeGeneration)
@@ -499,6 +500,18 @@ class DeepProbeEngine @Inject constructor(
             throw CancellationException("DeepProbe cancelled")
         }
     }
+
+    /**
+     * DNS servers of the current (non-VPN) link. The probe core may only use resolvers that
+     * are reachable before a tunnel exists, so public or carrier-provided link DNS is injected
+     * instead of libbox's implicit Android stub.
+     */
+    private fun systemDnsServers(): List<String> = runCatching {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val network = manager?.activeNetwork
+        val link = network?.let { manager?.getLinkProperties(it) }
+        link?.dnsServers?.mapNotNull { address -> address.hostAddress } ?: emptyList()
+    }.getOrDefault(emptyList())
 
     /**
      * Reserve all ephemeral ports at the same time. Closing each ServerSocket inside

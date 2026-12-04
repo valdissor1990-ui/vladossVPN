@@ -226,14 +226,36 @@ object SingboxConfigBuilder {
         })
     }.toString()
 
-    fun buildMulti(configs: List<ParsedConfig>, ports: List<Int>): String {
+    fun buildMulti(
+        configs: List<ParsedConfig>,
+        ports: List<Int>,
+        dnsServers: List<String> = emptyList()
+    ): String {
         require(configs.isNotEmpty()) { "At least one Sing-box config is required" }
         require(configs.size == ports.size) { "Every Sing-box config must have a distinct inbound port" }
         require(ports.distinct().size == ports.size) { "Every Sing-box config must have a distinct inbound port" }
+        // The probe core has no tunnel yet, so server domains must resolve before the
+        // outbound exists. libbox's implicit fallback is the Android system stub, which
+        // answers nothing on-device. sing-box 1.14 requires an explicit default resolver
+        // for outbound domains; keep a single one because only `final` is consulted.
+        val resolver = dnsServers.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("fe80", ignoreCase = true) }
+            .distinct()
+            .sortedBy { if (':' in it) 1 else 0 }
+            .firstOrNull()
+            ?: "1.1.1.1"
         return buildJsonObject {
             put("log", buildJsonObject {
                 put("level", nativeLogLevel)
                 put("timestamp", true)
+            })
+            put("dns", buildJsonObject {
+                put("servers", buildJsonArray {
+                    add(dnsServer("udp", "probe-dns", resolver))
+                })
+                put("final", "probe-dns")
+                put("strategy", "prefer_ipv4")
             })
             put("inbounds", buildJsonArray {
                 configs.forEachIndexed { index, _ ->
@@ -250,6 +272,7 @@ object SingboxConfigBuilder {
                 add(buildJsonObject { put("type", "direct"); put("tag", "direct") })
             })
             put("route", buildJsonObject {
+                put("default_domain_resolver", "probe-dns")
                 put("rules", buildJsonArray {
                     configs.forEachIndexed { index, _ ->
                         add(buildJsonObject {

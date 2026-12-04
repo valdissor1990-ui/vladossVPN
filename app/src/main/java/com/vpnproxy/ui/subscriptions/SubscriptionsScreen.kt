@@ -47,7 +47,7 @@ fun SubscriptionsScreen(
     // TCP reachability is a hint only; keep unverified profiles in the candidate set.
     val tcpResponsiveKeys = remember(scannedServers) {
         scannedServers.asSequence()
-            .filter { it.successRate > 0.5f }
+            .filter { it.successRate > 0.5f && it.latencyMs != Long.MAX_VALUE }
             .map { it.config.connectionKey() }
             .toSet()
     }
@@ -148,7 +148,7 @@ fun SubscriptionsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "⚠️ Источник недоступен, используются кэшированные профили (${scannedKeys.size}; TCP отвечает у ${tcpResponsiveKeys.size})",
+                                text = "⚠️ Источник недоступен, используются кэшированные профили (${scannedKeys.size}; доступно через VPN: ${tcpResponsiveKeys.size})",
                                 color = WarningYellow,
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyMedium
@@ -162,7 +162,7 @@ fun SubscriptionsScreen(
             }
             item(key = "unique-server-summary") {
                 Text(
-                    text = if (isScanning) "Проверка TCP-доступности… Профилей: ${scannedKeys.size}; TCP отвечает: ${tcpResponsiveKeys.size}" else "Профилей: ${scannedKeys.size}; TCP отвечает: ${tcpResponsiveKeys.size}. Работа VPN не подтверждена сканированием.",
+                    text = if (isScanning) "Проверка доступности… Профилей: ${scannedKeys.size}; доступно через VPN: ${tcpResponsiveKeys.size}" else "Профилей: ${scannedKeys.size}; доступно через VPN: ${tcpResponsiveKeys.size}. По результатам последней проверки.",
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
                 )
