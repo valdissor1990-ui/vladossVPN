@@ -9,6 +9,7 @@ plugins {
     id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.github.jk1.dependency-license-report")
+    id("androidx.baselineprofile")
 }
 
 val keystorePropsFile = rootProject.file("keystore.properties")
@@ -120,7 +121,9 @@ android {
                 "proguard-rules.pro"
             )
             buildConfigField("boolean", "LOG_DEBUG", "false")
-            signingConfig = releaseSigningConfig
+            // Leave it unset when no keystore is configured: AGP produces an unsigned
+            // release, and the baseline-profile plugin can fall back to debug signing.
+            if (releaseSigningConfigured) signingConfig = releaseSigningConfig
         }
         debug {
             // Keep CI/test builds installable alongside the signed production app.
@@ -197,6 +200,21 @@ val generatedLicenseAssets = layout.buildDirectory.dir("generated/licenseAssets"
 
 android.sourceSets.getByName("main").assets.srcDir(generatedLicenseAssets)
 
+// baseline-profile plugin 1.5.0 copies an unresolved provider into the dynamically
+// created nonMinified*/benchmark* source sets; KSP turns it into the literal path
+// "provider(?)". Drop that placeholder — real source dirs stay untouched.
+androidComponents.finalizeDsl {
+    android.sourceSets
+        .filter { it.name.startsWith("nonMinified") || it.name.startsWith("benchmark") }
+        .forEach { sourceSet ->
+            sourceSet.kotlin.setSrcDirs(
+                sourceSet.kotlin.directories
+                    .map { it.toString() }
+                    .filterNot { it.endsWith("provider(?)") }
+            )
+        }
+}
+
 val syncDependencyLicenseAssets = tasks.register<Sync>("syncDependencyLicenseAssets") {
     dependsOn("generateLicenseReport")
     val reportDir = layout.buildDirectory.dir("reports/dependency-license")
@@ -241,6 +259,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation("androidx.security:security-crypto:1.1.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    baselineProfile(project(":baselineprofile"))
     implementation("com.jakewharton.timber:timber:5.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.yaml:snakeyaml:2.7")

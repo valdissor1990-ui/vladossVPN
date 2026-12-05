@@ -307,6 +307,16 @@ jobs:
           unzip -l "$AAB" | grep -q 'base/assets/index.html'
           echo "GPL-3.0 text and sing-box-lx notices are present in APK and AAB"
 
+      - name: Verify baseline profile in release artifacts
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/direct/release/app-direct-universal-release.apk
+          AAB=app/build/outputs/bundle/playRelease/app-play-release.aab
+          unzip -l "$APK" | grep -q 'assets/dexopt/baseline.prof'
+          # AAB carries the profile as bundle metadata; Play turns it into the install-time profile.
+          unzip -l "$AAB" | grep -q 'BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof'
+          echo "Startup baseline profile is packaged in APK and AAB"
+
       - name: Package license and third-party notices
         run: |
           set -euo pipefail
