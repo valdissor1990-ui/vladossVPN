@@ -312,9 +312,11 @@ jobs:
           set -euo pipefail
           APK=app/build/outputs/apk/direct/release/app-direct-universal-release.apk
           AAB=app/build/outputs/bundle/playRelease/app-play-release.aab
-          unzip -l "$APK" | grep -q 'assets/dexopt/baseline.prof'
+          unzip -l "$APK" > /tmp/apk-contents.txt
+          unzip -l "$AAB" > /tmp/aab-contents.txt
+          grep -q 'assets/dexopt/baseline.prof' /tmp/apk-contents.txt
           # AAB carries the profile as bundle metadata; Play turns it into the install-time profile.
-          unzip -l "$AAB" | grep -q 'BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof'
+          grep -q 'BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof' /tmp/aab-contents.txt
           echo "Startup baseline profile is packaged in APK and AAB"
 
       - name: Package license and third-party notices

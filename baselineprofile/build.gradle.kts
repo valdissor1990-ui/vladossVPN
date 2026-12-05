@@ -17,21 +17,11 @@ android {
     targetProjectPath = ":app"
     experimentalProperties["android.experimental.self-instrumenting"] = true
 
-    buildFeatures {
-        buildConfig = true
-    }
-
     // Must mirror :app flavors so the test variant resolves against the matching app variant.
     flavorDimensions += "distribution"
     productFlavors {
-        create("direct") {
-            dimension = "distribution"
-            buildConfigField("String", "TARGET_APP_ID", "\"com.vpnproxy.direct\"")
-        }
-        create("play") {
-            dimension = "distribution"
-            buildConfigField("String", "TARGET_APP_ID", "\"com.vpnproxy.play\"")
-        }
+        create("direct") { dimension = "distribution" }
+        create("play") { dimension = "distribution" }
     }
 
     compileOptions {

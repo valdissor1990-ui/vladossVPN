@@ -200,17 +200,18 @@ val generatedLicenseAssets = layout.buildDirectory.dir("generated/licenseAssets"
 
 android.sourceSets.getByName("main").assets.srcDir(generatedLicenseAssets)
 
-// baseline-profile plugin 1.5.0 copies an unresolved provider into the dynamically
-// created nonMinified*/benchmark* source sets; KSP turns it into the literal path
-// "provider(?)". Drop that placeholder — real source dirs stay untouched.
+// baseline-profile plugin 1.5.0 creates nonMinified*/benchmark* build types in finalizeDsl
+// and copies an unresolved provider into their kotlin source dirs; KSP turns it into the
+// literal path "provider(?)". Drop that placeholder — real source dirs stay untouched.
+// shortcut: remove once the baseline-profile plugin or KSP stops exposing "provider(?)".
 androidComponents.finalizeDsl {
     android.sourceSets
         .filter { it.name.startsWith("nonMinified") || it.name.startsWith("benchmark") }
         .forEach { sourceSet ->
             sourceSet.kotlin.setSrcDirs(
-                sourceSet.kotlin.directories
-                    .map { it.toString() }
-                    .filterNot { it.endsWith("provider(?)") }
+                sourceSet.kotlin.directories.filterNot {
+                    it.substringAfterLast('/').substringAfterLast('\\') == "provider(?)"
+                }
             )
         }
 }

@@ -20,9 +20,11 @@ class BaselineProfileGenerator {
     fun generate() {
         // In self-instrumenting mode targetContext is the test APK itself, so the app package
         // comes from the argument the baseline-profile plugin passes to the runner.
-        val packageName = InstrumentationRegistry.getArguments()
-            .getString("androidx.benchmark.targetPackageName")
-            ?: BuildConfig.TARGET_APP_ID
+        val packageName = requireNotNull(
+            InstrumentationRegistry.getArguments().getString("androidx.benchmark.targetPackageName")
+        ) {
+            "Run this test via ./gradlew :app:generate<Variant>BaselineProfile"
+        }
         rule.collect(
             packageName = packageName,
             includeInStartupProfile = true,
