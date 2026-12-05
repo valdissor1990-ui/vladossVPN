@@ -9,6 +9,7 @@
     <string name="state_disconnected">Отключено</string>
     <string name="state_connecting">Подключение…</string>
     <string name="state_connected">Подключено</string>
+    <string name="state_verifying">Проверка интернет-трафика…</string>
     <string name="state_unstable">Нестабильно</string>
     <string name="state_error">Ошибка</string>
     <string name="rtt_format">RTT: %d мс</string>

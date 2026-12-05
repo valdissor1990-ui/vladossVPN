@@ -8,6 +8,7 @@
     <string name="state_disconnected">Disconnected</string>
     <string name="state_connecting">Connecting…</string>
     <string name="state_connected">Connected</string>
+    <string name="state_verifying">Checking internet traffic…</string>
     <string name="state_unstable">Unstable</string>
     <string name="state_error">Error</string>
     <string name="rtt_format">RTT: %d ms</string>

@@ -4,8 +4,8 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIBS_DIR="$PROJECT_DIR/app/libs"
-LIBBOX_VERSION="1.14.4-lx.37"
-LIBBOX_SHA256="bf4d0a8f60201315c5bd8b6835c66d895cf5a4c932d5d6853f84aa919b5aa687"
+LIBBOX_VERSION="1.14.7-lx.48"
+LIBBOX_SHA256="ed50c10979c6a701a030b40446e582e271e30e24797ac233b72755729605846e"
 LIBBOX_URL="https://github.com/Leadaxe/sing-box-lx/releases/download/v${LIBBOX_VERSION}/libbox-${LIBBOX_VERSION}.aar"
 LIBBOX_AAR="$LIBS_DIR/libbox.aar"
 

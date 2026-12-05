@@ -65,6 +65,8 @@ class VpnProxyService : VpnService() {
         private const val CHANNEL_ID = "vpnproxy_channel"
         private const val NOTIFICATION_ID = 1001
         private const val IDLE_STOP_MS = 5 * 60_000L
+        /** Guards against a wedged start/stop that would otherwise block every consumer forever. */
+        private const val TRANSITION_TIMEOUT_MS = 120_000L
 
         const val ACTION_ENSURE_RUNNING = "com.vpnproxy.ENSURE_RUNNING"
         const val ACTION_REQUEST_DISCONNECT = "com.vpnproxy.REQUEST_DISCONNECT"
@@ -74,6 +76,10 @@ class VpnProxyService : VpnService() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning
+
+        /** True only after traffic validation, so the QS tile does not claim "connected" early. */
+        private val _isConnected = MutableStateFlow(false)
+        val isConnected: StateFlow<Boolean> = _isConnected
 
         private val _isCoreTransitioning = MutableStateFlow(false)
         /** True while the VPN core is starting, stopping, or being intentionally restarted. */
@@ -116,6 +122,8 @@ class VpnProxyService : VpnService() {
     private var idleStopJob: Job? = null
     private var networkReconnector: NetworkAwareReconnector? = null
     private var watchdogJob: Job? = null
+    private var transitionWatchdogJob: Job? = null
+    private val transitionWatchdogLock = Any()
     private var passiveProbeJob: Job? = null
     private var batteryPeriodicJob: Job? = null
     private val isReconnecting = AtomicBoolean(false)
@@ -239,7 +247,7 @@ class VpnProxyService : VpnService() {
                     }
                     is ConnectionState.Verifying -> {
                         cancelIdleStop()
-                        updateNotification("Проверка интернет-трафика…")
+                        updateNotification(getString(R.string.state_verifying))
                     }
                     is ConnectionState.Connected -> {
                         if (_isRunning.value) transitionServiceState(ServiceState.Active)
@@ -360,17 +368,41 @@ class VpnProxyService : VpnService() {
     }
 
     private fun transitionServiceState(next: ServiceState) {
-        _serviceState.value = next
-        _isCoreTransitioning.value = plannedRestart.get() ||
-            next == ServiceState.Starting || next == ServiceState.Stopping
-        logCollector.debug(TAG, "Service lifecycle state -> $next coreTransitioning=${_isCoreTransitioning.value}")
+        synchronized(transitionWatchdogLock) {
+            _serviceState.value = next
+            _isConnected.value = next == ServiceState.Active
+            _isCoreTransitioning.value = plannedRestart.get() ||
+                next == ServiceState.Starting || next == ServiceState.Stopping
+            logCollector.debug(TAG, "Service lifecycle state -> $next coreTransitioning=${_isCoreTransitioning.value}")
+            transitionWatchdogJob?.cancel()
+            transitionWatchdogJob = null
+            if (next != ServiceState.Starting && next != ServiceState.Stopping) return
+            transitionWatchdogJob = scope.launch {
+                delay(TRANSITION_TIMEOUT_MS)
+                if (_serviceState.value != next) return@launch
+                logCollector.error(
+                    TAG,
+                    "Service stayed in $next for ${TRANSITION_TIMEOUT_MS}ms — releasing the transition lock"
+                )
+                if (next == ServiceState.Starting) {
+                    forceStopService("start transition timeout")
+                } else {
+                    // The regular stop path hung. Dropping only the lock would leave the
+                    // service in Stopping forever, ignoring every later connect request, so
+                    // run the full forced cleanup (it normally refuses to start in Stopping).
+                    forceStopService("stop transition timeout", fromStuckStopping = true)
+                }
+            }
+        }
     }
 
     private fun setPlannedRestart(active: Boolean) {
-        plannedRestart.set(active)
-        _isCoreTransitioning.value = active ||
-            _serviceState.value == ServiceState.Starting ||
-            _serviceState.value == ServiceState.Stopping
+        synchronized(transitionWatchdogLock) {
+            plannedRestart.set(active)
+            _isCoreTransitioning.value = active ||
+                _serviceState.value == ServiceState.Starting ||
+                _serviceState.value == ServiceState.Stopping
+        }
     }
 
     private fun scheduleIdleStop() {
@@ -654,10 +686,17 @@ class VpnProxyService : VpnService() {
             trafficCollector.resetSession()
 
             _isRunning.value = true
-            transitionServiceState(ServiceState.Active)
+            // A fresh start is still Connecting/Verifying, so "connected" must wait for
+            // TrafficValidationResult. A planned core restart can happen while the
+            // coordinator is already Connected; then no new state event will arrive and
+            // the service must promote itself immediately.
             isReconnecting.set(false)
-            promoteToForeground(getString(R.string.state_connected))
-            updateNotification(getString(R.string.state_connected))
+            if (connectionCoordinator.state.value is ConnectionState.Connected) {
+                transitionServiceState(ServiceState.Active)
+                promoteToForeground(getString(R.string.state_connected))
+            } else {
+                promoteToForeground(getString(R.string.state_verifying))
+            }
             logCollector.info(TAG, "Sing-box VPN started successfully")
             connectionCoordinator.send(ConnectionEvent.ServiceReady(parsed.name))
             try {
@@ -868,12 +907,13 @@ class VpnProxyService : VpnService() {
         batteryPeriodicJob = null
     }
 
-    private fun forceStopService(reason: String) {
-        if (_serviceState.value == ServiceState.Stopping) {
+    private fun forceStopService(reason: String, fromStuckStopping: Boolean = false) {
+        val alreadyStopping = _serviceState.value == ServiceState.Stopping
+        if (alreadyStopping && !fromStuckStopping) {
             logCollector.debug(TAG, "forceStopService already in progress, skip ($reason)")
             return
         }
-        transitionServiceState(ServiceState.Stopping)
+        if (!alreadyStopping) transitionServiceState(ServiceState.Stopping)
         // Routine forced stop: warning severity, not an error, so the ERROR count stays meaningful.
         logCollector.warn(TAG, "forceStopService: $reason")
 
@@ -897,10 +937,12 @@ class VpnProxyService : VpnService() {
                 logCollector.error(TAG, "forceStopService stopVpnInternal failed", t)
             } finally {
                 // The core stop has completed (or failed); do not leave scanners blocked
-                // forever by the service's Stopping UI state.
+                // forever by the service's Stopping UI state. A fresh connect must work
+                // even if the process (and this instance) survives the forced stop.
+                plannedRestart.set(false)
                 _isRunning.value = false
-                _isCoreTransitioning.value = false
-                logCollector.info(TAG, "FORCE_STOP finalized: isRunning=false coreTransitioning=false")
+                transitionServiceState(ServiceState.Idle)
+                logCollector.info(TAG, "FORCE_STOP finalized: isRunning=false state=Idle coreTransitioning=${_isCoreTransitioning.value}")
             }
             connectionCoordinator.send(ConnectionEvent.ForceDisconnected(reason = "forceStopService: $reason"))
             try {

@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
@@ -23,6 +24,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.vpnproxy.core.feature.FeatureFlags
+import com.vpnproxy.deeplink.DeepLinkParser
 import com.vpnproxy.logging.LogCollector
 import com.vpnproxy.service.VpnProxyService
 import com.vpnproxy.ui.debug.DebugScreen
@@ -34,6 +36,7 @@ import com.vpnproxy.ui.servers.ServersListScreen
 import com.vpnproxy.ui.services.ServicesScreen
 import com.vpnproxy.ui.settings.SettingsScreen
 import com.vpnproxy.ui.subscriptions.SubscriptionsScreen
+import com.vpnproxy.ui.subscriptions.SubscriptionsViewModel
 import com.vpnproxy.ui.theme.VPNProxyTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -48,6 +51,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var logCollector: LogCollector
 
     private val homeViewModel: HomeViewModel by viewModels()
+    private val subscriptionsViewModel: SubscriptionsViewModel by viewModels()
+    private val pendingDeepLinkRoute = mutableStateOf<String?>(null)
     private var vpnPermissionRequestInFlight = false
 
     private val vpnPermissionLauncher = registerForActivityResult(
@@ -84,6 +89,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     VPNProxyNavHost(
                         homeViewModel = homeViewModel,
+                        subscriptionsViewModel = subscriptionsViewModel,
+                        pendingRoute = pendingDeepLinkRoute.value,
+                        onRouteConsumed = { pendingDeepLinkRoute.value = null },
                         onRequestVpnPermission = { requestVpnPermission() }
                     )
                 }
@@ -92,13 +100,29 @@ class MainActivity : ComponentActivity() {
 
         // Quick Settings tile handoff. `savedInstanceState == null` keeps a rotation or a
         // process restore from replaying an old connect request.
-        if (savedInstanceState == null) handleAutoConnect(intent)
+        if (savedInstanceState == null) {
+            handleAutoConnect(intent)
+            handleDeepLink(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAutoConnect(intent)
+        handleDeepLink(intent)
+    }
+
+    /** Imports a proxy or subscription link received through a VIEW intent. */
+    private fun handleDeepLink(source: Intent?) {
+        if (source?.action != Intent.ACTION_VIEW) return
+        val raw = source.dataString ?: return
+        // Consume the data so activity recreation cannot import the same link twice.
+        source.data = null
+        val importUrl = DeepLinkParser.importUrl(raw) ?: return
+        logCollector.info(TAG, "Deep link import requested")
+        subscriptionsViewModel.addSubscription(importUrl, "")
+        pendingDeepLinkRoute.value = Route.Subscriptions.path
     }
 
     /** The QS tile cannot run the scan/preflight flow, so it asks the app to connect. */
@@ -150,10 +174,20 @@ class MainActivity : ComponentActivity() {
 @androidx.compose.runtime.Composable
 private fun VPNProxyNavHost(
     homeViewModel: HomeViewModel,
+    subscriptionsViewModel: SubscriptionsViewModel,
+    pendingRoute: String?,
+    onRouteConsumed: () -> Unit,
     onRequestVpnPermission: () -> Unit
 ) {
     val navController = rememberNavController()
     val currentRequester by rememberUpdatedState(onRequestVpnPermission)
+
+    LaunchedEffect(pendingRoute) {
+        if (pendingRoute != null) {
+            navController.navigate(pendingRoute) { launchSingleTop = true }
+            onRouteConsumed()
+        }
+    }
 
     NavHost(navController = navController, startDestination = Route.Home.path) {
         composable(Route.Home.path) {
@@ -179,7 +213,8 @@ private fun VPNProxyNavHost(
         composable(Route.Subscriptions.path) {
             SubscriptionsScreen(
                 onBack = { navController.popBackStack() },
-                onNavigateToServers = { navController.navigate(Route.Servers.path) }
+                onNavigateToServers = { navController.navigate(Route.Servers.path) },
+                viewModel = subscriptionsViewModel
             )
         }
 

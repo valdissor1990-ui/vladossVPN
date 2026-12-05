@@ -104,6 +104,8 @@ class SubscriptionParser @Inject constructor(
             transport.equals("hysteria2", ignoreCase = true) ||
                 transport.equals("hy2", ignoreCase = true) ||
                 transport.equals("tuic", ignoreCase = true) ||
+                transport.equals("wireguard", ignoreCase = true) ||
+                transport.equals("wg", ignoreCase = true) ||
                 transport.equals("xhttp", ignoreCase = true)
     }
 
@@ -167,6 +169,7 @@ class SubscriptionParser @Inject constructor(
 
     private fun detectPayloadFormat(content: String): String = when {
         content.isBlank() -> "empty"
+        WireGuardConfigParser.looksLike(content) -> "wireguard"
         content.startsWith("[") || content.startsWith("{") -> "json"
         content.contains("proxies:") || content.contains("proxy-groups:") -> "clash_yaml"
         content.lineSequence().any { it.trim().contains("://") && !it.trim().startsWith("#") } -> "uri"
@@ -247,6 +250,7 @@ class SubscriptionParser @Inject constructor(
 
     private fun countPayloadCandidates(content: String, format: String): Int? = runCatching {
         when (format) {
+            "wireguard" -> 1
             "uri" -> content.lineSequence().count { line ->
                 val candidate = line.trim()
                 candidate.contains("://") && !candidate.startsWith("#")
@@ -284,6 +288,15 @@ class SubscriptionParser @Inject constructor(
         }
 
         val lineCount = trimmed.lineSequence().count { it.isNotBlank() }
+        if (WireGuardConfigParser.looksLike(trimmed)) {
+            val profile = WireGuardConfigParser.parse(trimmed, name = "", providerTag = providerTag)
+            if (profile != null) {
+                logCollector.info(TAG, "WireGuard profile imported: provider=$providerTag endpoint=${profile.address}:${profile.port}")
+                return listOf(profile)
+            }
+            logCollector.warn(TAG, "WireGuard profile rejected: missing or invalid keys/endpoint")
+            return emptyList()
+        }
         val detectedFormat = when {
             trimmed.startsWith("[") || trimmed.startsWith("{") -> "json"
             trimmed.contains("proxies:") || trimmed.contains("proxy-groups:") -> "clash_yaml"

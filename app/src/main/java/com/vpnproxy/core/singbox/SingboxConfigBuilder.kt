@@ -74,9 +74,15 @@ object SingboxConfigBuilder {
             })
         })
         put("outbounds", buildJsonArray {
-            add(buildOutbound(config))
+            if (!config.isWireGuard()) add(buildOutbound(config))
             add(buildJsonObject { put("type", "direct"); put("tag", "direct") })
         })
+        if (config.isWireGuard()) {
+            put("endpoints", buildJsonArray { add(buildWireGuardEndpoint(config)) })
+        }
+        // Explicit final also covers the WireGuard case, where the proxy tag belongs to
+        // an endpoint and is not the first outbound in the array.
+        put("route", buildJsonObject { put("final", "proxy") })
     }.toString()
 
     /**
@@ -135,19 +141,34 @@ object SingboxConfigBuilder {
                 put("listen_port", PROXY_PORT)
             })
         })
+        val packedStandbys = if (durability.nativeUrlTestEnabled) {
+            standbys.take(durability.urlTestStandbyCount.coerceIn(0, DurabilityOptions.MAX_STANDBY_COUNT))
+        } else emptyList()
+        val primaryWireGuard = config.isWireGuard()
+        val foreignWireGuard = foreignConfig?.isWireGuard() == true
+        val nonWireGuardStandbys = packedStandbys.withIndex().filterNot { it.value.isWireGuard() }
+        if (primaryWireGuard || foreignWireGuard || nonWireGuardStandbys.size != packedStandbys.size) {
+            put("endpoints", buildJsonArray {
+                if (primaryWireGuard) add(buildWireGuardEndpoint(config, "proxy"))
+                packedStandbys.forEachIndexed { index, standby ->
+                    if (standby.isWireGuard()) add(buildWireGuardEndpoint(standby, "proxy-standby-$index"))
+                }
+                if (foreignWireGuard) add(buildWireGuardEndpoint(foreignConfig!!, "proxy-foreign"))
+            })
+        }
         put("outbounds", buildJsonArray {
-            val packedStandbys = if (durability.nativeUrlTestEnabled) {
-                standbys.take(durability.urlTestStandbyCount.coerceIn(0, DurabilityOptions.MAX_STANDBY_COUNT))
-            } else emptyList()
-            if (packedStandbys.isEmpty()) {
-                // Golden path: the primary is the concrete `proxy` outbound.
-                add(buildOutbound(config, "proxy", durability))
-            } else {
+            // A WireGuard endpoint cannot join a urltest group and cannot be emitted as an
+            // outbound. Standbys of other protocols still form a native group; when every
+            // standby is WireGuard, durability falls back to the app-level AutoSwitcher.
+            val packStandbys = nonWireGuardStandbys.isNotEmpty() && !primaryWireGuard
+            if (primaryWireGuard) {
+                // The `proxy` tag is provided by the endpoint above.
+            } else if (packStandbys) {
                 // Durability path: concrete primaries plus a native urltest group that keeps
                 // the well-known `proxy` tag, so DNS detour / route.final / local-proxy-in
                 // rules keep working while the core fails over between servers by itself.
                 add(buildOutbound(config, PROXY_PRIMARY_TAG, durability))
-                packedStandbys.forEachIndexed { index, standby ->
+                nonWireGuardStandbys.forEach { (index, standby) ->
                     add(buildOutbound(standby, "proxy-standby-$index", durability))
                 }
                 add(buildJsonObject {
@@ -155,7 +176,7 @@ object SingboxConfigBuilder {
                     put("tag", "proxy")
                     put("outbounds", buildJsonArray {
                         add(JsonPrimitive(PROXY_PRIMARY_TAG))
-                        packedStandbys.forEachIndexed { index, _ -> add(JsonPrimitive("proxy-standby-$index")) }
+                        nonWireGuardStandbys.forEach { (index, _) -> add(JsonPrimitive("proxy-standby-$index")) }
                     })
                     put("url", DurabilityOptions.URL_TEST_PROBE_URL)
                     put("interval", DurabilityOptions.URL_TEST_INTERVAL)
@@ -163,8 +184,11 @@ object SingboxConfigBuilder {
                     put("idle_timeout", "30m")
                     put("interrupt_exist_connections", false)
                 })
+            } else {
+                // Golden path: the primary is the concrete `proxy` outbound.
+                add(buildOutbound(config, "proxy", durability))
             }
-            if (foreignConfig != null && foreignPackageNames.isNotEmpty()) {
+            if (foreignConfig != null && foreignPackageNames.isNotEmpty() && !foreignWireGuard) {
                 add(buildOutbound(foreignConfig, "proxy-foreign", durability))
             }
             add(buildJsonObject { put("type", "direct"); put("tag", "direct") })
@@ -267,8 +291,17 @@ object SingboxConfigBuilder {
                     })
                 }
             })
+            if (configs.any { it.isWireGuard() }) {
+                put("endpoints", buildJsonArray {
+                    configs.forEachIndexed { index, config ->
+                        if (config.isWireGuard()) add(buildWireGuardEndpoint(config, "proxy-$index"))
+                    }
+                })
+            }
             put("outbounds", buildJsonArray {
-                configs.forEachIndexed { index, config -> add(buildOutbound(config, "proxy-$index")) }
+                configs.forEachIndexed { index, config ->
+                    if (!config.isWireGuard()) add(buildOutbound(config, "proxy-$index"))
+                }
                 add(buildJsonObject { put("type", "direct"); put("tag", "direct") })
             })
             put("route", buildJsonObject {
@@ -314,12 +347,70 @@ object SingboxConfigBuilder {
         return obj
     }
 
+    private fun ParsedConfig.isWireGuard(): Boolean =
+        transport.equals("wireguard", ignoreCase = true) || transport.equals("wg", ignoreCase = true)
+
+    /**
+     * sing-box 1.14 serves WireGuard as an endpoint, not as a regular outbound.
+     * `proxy` stays the route target: endpoints are addressable by tag just like outbounds.
+     */
+    fun buildWireGuardEndpoint(config: ParsedConfig, tag: String = "proxy"): JsonObject {
+        require(config.isWireGuard()) { "Not a WireGuard profile: ${config.transport}" }
+        val extra = config.extra?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+        }
+        val addresses = (extra?.get("local_address") as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { value -> value.isNotBlank() } }
+            .orEmpty()
+        require(addresses.isNotEmpty()) { "WireGuard profile has no local address" }
+        require(config.uuid.isNotBlank()) { "WireGuard profile has no private key" }
+        val peerPublicKey = config.password?.takeIf { it.isNotBlank() }
+        require(peerPublicKey != null) { "WireGuard profile has no peer public key" }
+        require(config.address.isNotBlank() && config.port in 1..65535) {
+            "WireGuard profile has no valid peer endpoint"
+        }
+        val allowedIps = (extra?.get("allowed_ips") as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { value -> value.isNotBlank() } }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf("0.0.0.0/0", "::/0")
+        val mtu = (extra?.get("mtu") as? JsonPrimitive)?.intOrNull?.takeIf { it in 576..65535 } ?: 1408
+        val keepalive = (extra?.get("keepalive") as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..65535 }
+        val reserved = (extra?.get("reserved") as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.intOrNull?.takeIf { value -> value in 0..255 } }
+            ?.takeIf { it.size == 3 }
+        val preSharedKey = (extra?.get("preshared_key") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+
+        return buildJsonObject {
+            put("type", "wireguard")
+            put("tag", tag)
+            put("address", buildJsonArray { addresses.forEach { add(JsonPrimitive(it)) } })
+            put("private_key", config.uuid)
+            put("mtu", mtu)
+            put("peers", buildJsonArray {
+                add(buildJsonObject {
+                    put("address", config.address)
+                    put("port", config.port)
+                    put("public_key", peerPublicKey)
+                    preSharedKey?.let { put("pre_shared_key", it) }
+                    put("allowed_ips", buildJsonArray { allowedIps.forEach { add(JsonPrimitive(it)) } })
+                    keepalive?.let { put("persistent_keepalive_interval", it) }
+                    reserved?.let { values ->
+                        put("reserved", buildJsonArray { values.forEach { add(JsonPrimitive(it)) } })
+                    }
+                })
+            })
+        }
+    }
+
     fun buildOutbound(
         config: ParsedConfig,
         tag: String = "proxy",
         durability: DurabilityOptions = DurabilityOptions()
     ): JsonObject {
         val transportKey = config.transport.lowercase()
+        require(transportKey != "wireguard" && transportKey != "wg") {
+            "WireGuard profiles must be built as endpoints with buildWireGuardEndpoint()"
+        }
         val isHy2 = transportKey == "hysteria2" || transportKey == "hy2"
         val isTuic = transportKey == "tuic"
         val isShadowsocks = transportKey == "shadowsocks" || transportKey == "ss"

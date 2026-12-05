@@ -43,6 +43,7 @@ android {
         targetSdk = 36
         versionCode = autoVersionCode
         versionName = autoVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_COMMIT", "\"${System.getenv("GITHUB_SHA") ?: "local"}\"")
 
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
@@ -136,11 +137,11 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
 
-    // в… ABI splits вЂ” СѓРјРµРЅСЊС€Р°РµС‚ APK СЃ 60+ MB РґРѕ ~25 MB РЅР° arm64
-    // ABI-СЃРїР»РёС‚С‹ РЅРµР»СЊР·СЏ РІРєР»СЋС‡Р°С‚СЊ РІ С‚РѕРј Gradle-РІС‹Р·РѕРІРµ, РєРѕС‚РѕСЂС‹Р№ СЃРѕР±РёСЂР°РµС‚ App Bundle:
-    // AGP СЃ R8 (shrinkResources) РїР°РґР°РµС‚ РЅР° В«Multiple shrunk-resources files foundВ»,
-    // РµСЃР»Рё СЂСЏРґРѕРј СЃРѕ Р±Р°РЅРґР»РѕРј СЃРѕР±РёСЂР°СЋС‚СЃСЏ split-APK (issuetracker.google.com/402800800).
-    // AAB Рё С‚Р°Рє РґРµР»РёС‚СЃСЏ РїРѕ ABI РЅР° СЃС‚РѕСЂРѕРЅРµ Google Play, РїРѕСЌС‚РѕРјСѓ СЃРїР»РёС‚С‹ РЅСѓР¶РЅС‹ С‚РѕР»СЊРєРѕ РґР»СЏ APK.
+    // ABI-сплиты уменьшают APK: каждая архитектура получает только свой libbox.so.
+    // ABI-сплиты нельзя включать в том Gradle-вызове, который собирает App Bundle:
+    // AGP с R8 (shrinkResources) падает на «Multiple shrunk-resources files found»,
+    // если рядом с бандлом собираются split-APK (issuetracker.google.com/402800800).
+    // AAB и так делится по ABI на стороне Google Play, поэтому сплиты нужны только для APK.
     val buildingAppBundle = gradle.startParameter.taskNames.any {
         it.substringAfterLast(':').lowercase().startsWith("bundle")
     }
@@ -174,7 +175,10 @@ android {
             )
         }
         jniLibs {
-            useLegacyPackaging = false
+            // Compress native libraries in the direct APK: libbox.so is ~81 MB raw and
+            // ~27 MB deflated. The price is extraction on install, so the app occupies
+            // more disk after installation, but the download new users see is ~3x smaller.
+            useLegacyPackaging = true
         }
     }
 }
@@ -211,7 +215,7 @@ tasks.named("preBuild") {
 }
 
 dependencies {
-    // Full sing-box-lx 1.14.4-lx.37 AAR with XHTTP and Go bridge classes.
+    // Full sing-box-lx 1.14.7-lx.48 AAR with XHTTP and Go bridge classes.
     implementation(files("libs/libbox.aar"))
 
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
@@ -244,6 +248,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlin:kotlin-test")
     testImplementation("org.json:json:20260814")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     implementation("androidx.core:core-ktx:1.18.0")
     // QR generation / decoding for subscription import and share. Pure Java, no Android deps,
     // so encode and decode round-trips are unit tested on the JVM.

@@ -6,6 +6,7 @@ import com.vpnproxy.logging.LogCollector
 import com.vpnproxy.core.scanner.ServerScanner
 import com.vpnproxy.subscription.JsonConfigRepository
 import com.vpnproxy.subscription.SubscriptionParser
+import com.vpnproxy.subscription.WireGuardConfigParser
 import com.vpnproxy.subscription.SubscriptionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -46,15 +47,21 @@ class SubscriptionsViewModel @Inject constructor(
     val scannedServers = serverScanner.scannedServers
     val isScanning = serverScanner.isScanning
 
-    fun addSubscription(url: String, name: String, tag: String = "") {
+    fun addSubscription(
+        url: String,
+        name: String,
+        tag: String = "",
+        headers: Map<String, String> = emptyMap()
+    ) {
         if (url.isBlank()) {
             _message.value = "URL не может быть пустым"
             return
         }
         val trimmed = url.trim()
-        // sing-box JSON or a single config link (typed, pasted or scanned from a QR code).
+        // sing-box JSON, a single config link or a WireGuard .conf (typed, pasted or scanned).
         if (trimmed.startsWith("{") || trimmed.startsWith("[") ||
-            SubscriptionParser.looksLikeConfigUri(trimmed)
+            SubscriptionParser.looksLikeConfigUri(trimmed) ||
+            WireGuardConfigParser.looksLike(trimmed)
         ) {
             addFromJsonConfig(trimmed, name, tag)
             return
@@ -65,7 +72,7 @@ class SubscriptionsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             val displayName = name.ifBlank { "Provider ${subscriptions.value.size + 1}" }
-            val ok = repository.addSubscription(trimmed, displayName, tag)
+            val ok = repository.addSubscription(trimmed, displayName, tag, headers)
             _message.value = if (ok) "Подписка добавлена" else "Ошибка добавления"
             if (ok) refreshAll()
         }
