@@ -20,12 +20,16 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vpnproxy.core.qr.QrCodec
+import com.vpnproxy.subscription.SubscriptionHeaders
 import com.vpnproxy.subscription.SubscriptionParser
 import com.vpnproxy.ui.qr.QrPicker
 import com.vpnproxy.ui.theme.OnDark
 import com.vpnproxy.ui.theme.WarningYellow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -328,6 +332,35 @@ fun SubscriptionsScreen(
                         Text(text = "Тег: ${sub.displayTag()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(6.dp))
                         Text(text = "Профилей: $countForSub", style = MaterialTheme.typography.labelMedium, fontSize = 12.sp)
+                        if (sub.trafficTotal > 0L) {
+                            Spacer(Modifier.height(6.dp))
+                            val usedFraction = (sub.trafficUsed.toFloat() / sub.trafficTotal).coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { usedFraction },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Трафик: ${formatTraffic(sub.trafficUsed)} из ${formatTraffic(sub.trafficTotal)}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        } else if (sub.trafficUsed > 0L) {
+                            Text(
+                                text = "Использовано: ${formatTraffic(sub.trafficUsed)}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        if (sub.expiresAt > 0L) {
+                            Text(
+                                text = "Действует до ${formatExpiryDate(sub.expiresAt)}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        if (sub.headers.isNotEmpty()) {
+                            Text(
+                                text = "Свои HTTP-заголовки: ${sub.headers.size}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     }
                 }
             }
@@ -338,6 +371,8 @@ fun SubscriptionsScreen(
         var url by remember { mutableStateOf("") }
         var name by remember { mutableStateOf("") }
         var tag by remember { mutableStateOf("") }
+        var headers by remember { mutableStateOf("") }
+        var headersError by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
             title = { Text("Добавить подписку") },
@@ -348,10 +383,35 @@ fun SubscriptionsScreen(
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Название (опционально)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(value = tag, onValueChange = { tag = it }, label = { Text("Тег (опционально)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = headers,
+                        onValueChange = { headers = it; headersError = false },
+                        label = { Text("HTTP-заголовки, JSON (опционально)") },
+                        placeholder = { Text("{\"X-Token\":\"...\"}") },
+                        isError = headersError,
+                        supportingText = if (headersError) {
+                            { Text("Ожидается JSON-объект со строковыми значениями") }
+                        } else null,
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
-                Button(onClick = { viewModel.addSubscription(url.trim(), name.trim(), tag.trim()); showAddDialog = false }, enabled = url.isNotBlank()) { Text("Добавить") }
+                Button(
+                    onClick = {
+                        val parsedHeaders = SubscriptionHeaders.parse(headers)
+                        if (parsedHeaders == null) {
+                            headersError = true
+                        } else {
+                            viewModel.addSubscription(url.trim(), name.trim(), tag.trim(), parsedHeaders)
+                            showAddDialog = false
+                        }
+                    },
+                    enabled = url.isNotBlank()
+                ) { Text("Добавить") }
             },
             dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Отмена") } }
         )
@@ -395,3 +455,18 @@ fun SubscriptionsScreen(
         )
     }
 }
+
+private fun formatTraffic(bytes: Long): String {
+    if (bytes <= 0L) return "0 Б"
+    val units = arrayOf("Б", "КБ", "МБ", "ГБ", "ТБ")
+    var value = bytes.toDouble()
+    var index = 0
+    while (value >= 1024.0 && index < units.lastIndex) {
+        value /= 1024.0
+        index++
+    }
+    return if (index == 0) "$bytes Б" else String.format(Locale.US, "%.1f %s", value, units[index])
+}
+
+private fun formatExpiryDate(epochMs: Long): String =
+    SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(epochMs))

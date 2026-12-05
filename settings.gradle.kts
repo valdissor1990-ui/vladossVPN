@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "VPNProxy"
 include(":app")
+include(":baselineprofile")

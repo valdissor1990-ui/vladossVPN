@@ -413,12 +413,6 @@ class ServerScanner @Inject constructor(
         )
     }
 
-    fun bestAvailableServer(servers: List<ScoredServer>): ScoredServer? {
-        val sorted = sortForCurrentNetwork(servers)
-        return sorted.firstOrNull { it.successRate > 0.5f }
-            ?: sorted.firstOrNull { it.successRate > 0f && it.latencyMs != Long.MAX_VALUE }
-    }
-
     fun recordSuccessfulConnection(config: ParsedConfig) {
         val bucket = autoSwitcher.currentNetworkBucket()
         successHistory.edit().putLong(historyKey(config, bucket), System.currentTimeMillis()).apply()
@@ -536,7 +530,15 @@ class ServerScanner @Inject constructor(
                 logCollector.warn(TAG, "Probe candidate rejected before Sing-box build: stage=$stage server=${config.name} reason=parsed_config_invalid protocol=${config.transport} security=${config.security}")
                 return@forEach
             }
-            val buildResult = runCatching { SingboxConfigBuilder.buildOutbound(config) }
+            val buildResult = runCatching {
+                if (config.transport.equals("wireguard", ignoreCase = true) ||
+                    config.transport.equals("wg", ignoreCase = true)
+                ) {
+                    SingboxConfigBuilder.buildWireGuardEndpoint(config)
+                } else {
+                    SingboxConfigBuilder.buildOutbound(config)
+                }
+            }
             if (buildResult.isSuccess) {
                 accepted += config
             } else {
@@ -551,6 +553,4 @@ class ServerScanner @Inject constructor(
 
     private fun scanKey(config: ParsedConfig): String =
         "${config.providerTag}\u001F${config.connectionKey()}"
-
-    private fun serverKey(config: ParsedConfig): String = config.connectionKey()
 }

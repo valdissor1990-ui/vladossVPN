@@ -11,8 +11,8 @@ object FeatureFlags {
     /** Service reachability screen and the Doctor's service step. */
     const val SERVICE_CHECK_ENABLED = true
 
-    /** Connection Doctor screen and safe diagnostic steps. Enabled after wave 1c audit. */
-    const val DOCTOR_ENABLED = false
+    /** Connection Doctor screen and safe diagnostic steps. Enabled in 1.0.837. */
+    const val DOCTOR_ENABLED = true
 
     /** Adaptive DPI bypass presets and orchestrator. Enabled after wave 1b audit. */
     const val BYPASS_AUTOPILOT_ENABLED = false

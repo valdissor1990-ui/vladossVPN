@@ -168,7 +168,7 @@ jobs:
           VLADOSS VPN source commit: $GITHUB_SHA
           Source: https://github.com/valdissor1990-ui/vladossVPN/tree/$GITHUB_SHA
           Release version: ${{ steps.version.outputs.name }} (${{ steps.version.outputs.code }})
-          Bundled libbox source: https://github.com/Leadaxe/sing-box-lx/tree/v1.14.4-lx.35
+          Bundled libbox source: https://github.com/Leadaxe/sing-box-lx/tree/v1.14.7-lx.48
           Bundled cronet-go wrapper: https://github.com/SagerNet/cronet-go/tree/095cb9e060468c80ca31d977c020dca82d101a8f
           Bundled libcronet.a source: https://github.com/SagerNet/naiveproxy/tree/7c64cae24cd7bae18d9c603fdddc73b623c04462
           EOF
@@ -306,6 +306,18 @@ jobs:
           unzip -l "$AAB" | grep -q 'base/assets/licenses/libbox/'
           unzip -l "$AAB" | grep -q 'base/assets/index.html'
           echo "GPL-3.0 text and sing-box-lx notices are present in APK and AAB"
+
+      - name: Verify baseline profile in release artifacts
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/direct/release/app-direct-universal-release.apk
+          AAB=app/build/outputs/bundle/playRelease/app-play-release.aab
+          unzip -l "$APK" > /tmp/apk-contents.txt
+          unzip -l "$AAB" > /tmp/aab-contents.txt
+          grep -q 'assets/dexopt/baseline.prof' /tmp/apk-contents.txt
+          # AAB carries the profile as bundle metadata; Play turns it into the install-time profile.
+          grep -q 'BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof' /tmp/aab-contents.txt
+          echo "Startup baseline profile is packaged in APK and AAB"
 
       - name: Package license and third-party notices
         run: |

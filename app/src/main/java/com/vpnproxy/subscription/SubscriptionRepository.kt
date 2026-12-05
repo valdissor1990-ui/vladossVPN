@@ -99,7 +99,8 @@ class SubscriptionRepository @Inject constructor(
         val trafficUsed: Long = 0L,
         val trafficTotal: Long = 0L,
         val expiresAt: Long = 0L,
-        val enabled: Boolean = true
+        val enabled: Boolean = true,
+        val headers: Map<String, String> = emptyMap()
     ) {
         fun displayTag(): String = tag.ifBlank { name }
     }
@@ -334,7 +335,12 @@ private val _deviceMetadataConsent = MutableStateFlow(
         uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
     }.getOrDefault(false)
 
-    suspend fun addSubscription(url: String, name: String, tag: String = ""): Boolean = withContext(Dispatchers.IO) {
+    suspend fun addSubscription(
+        url: String,
+        name: String,
+        tag: String = "",
+        headers: Map<String, String> = emptyMap()
+    ): Boolean = withContext(Dispatchers.IO) {
         if (!isSecureSubscriptionUrl(url)) {
             logCollector.warn(TAG, "Subscription rejected: HTTPS URL required")
             return@withContext false
@@ -342,7 +348,7 @@ private val _deviceMetadataConsent = MutableStateFlow(
         try {
             val id = java.util.UUID.randomUUID().toString()
             val sub = ProviderSubscription(
-                id = id, url = url, name = name, tag = tag.ifBlank { name }
+                id = id, url = url, name = name, tag = tag.ifBlank { name }, headers = headers
             )
             _subscriptions.value = _subscriptions.value + sub
             saveToPrefs()
@@ -568,6 +574,9 @@ private val _deviceMetadataConsent = MutableStateFlow(
                                     .ifBlank { "Android device" }
                             )
                     }
+                    // User-supplied headers win over the default User-Agent, but the ETag
+                    // header below still belongs to the cache and must not be overridden.
+                    sub.headers.forEach { (header, value) -> requestBuilder.header(header, value) }
                     if (!cachedEtag.isNullOrBlank() && !cachedBody.isNullOrBlank()) {
                         requestBuilder.header("If-None-Match", cachedEtag)
                     }
@@ -713,10 +722,11 @@ private val _deviceMetadataConsent = MutableStateFlow(
         val proxyClient = httpClient.newBuilder()
             .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", SingboxConfigBuilder.PROXY_PORT)))
             .build()
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(sub.url)
             .header("User-Agent", "v2rayNG/1.8.5")
-            .build()
+        sub.headers.forEach { (header, value) -> requestBuilder.header(header, value) }
+        val request = requestBuilder.build()
         proxyClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.header("subscription-userinfo")?.let { info -> parseUserInfo(info, sub.id) }
@@ -736,10 +746,11 @@ private val _deviceMetadataConsent = MutableStateFlow(
      * cache: the cache must keep matching the primary request format.
      */
     private fun fetchViaHappJson(sub: ProviderSubscription): SubscriptionFetchResult {
-        val request = Request.Builder()
+        val requestBuilder = Request.Builder()
             .url(sub.url)
             .header("User-Agent", "Happ/3.11.0")
-            .build()
+        sub.headers.forEach { (header, value) -> requestBuilder.header(header, value) }
+        val request = requestBuilder.build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.header("subscription-userinfo")?.let { info -> parseUserInfo(info, sub.id) }

@@ -78,6 +78,7 @@ class VpnTileService : TileService() {
     private fun updateTile() {
         val tile = qsTile ?: return
         val running = VpnProxyService.isRunning.value
+        val connected = VpnProxyService.isConnected.value
         val transitioning = VpnProxyService.isCoreTransitioning.value
         tile.state = when {
             transitioning -> Tile.STATE_UNAVAILABLE
@@ -87,7 +88,8 @@ class VpnTileService : TileService() {
         tile.label = getString(R.string.app_name)
         tile.subtitle = when {
             transitioning -> "..."
-            running -> getString(R.string.state_connected)
+            connected -> getString(R.string.state_connected)
+            running -> getString(R.string.state_verifying)
             else -> getString(R.string.state_disconnected)
         }
         runCatching { tile.updateTile() }

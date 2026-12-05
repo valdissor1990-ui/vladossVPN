@@ -9,6 +9,7 @@ plugins {
     id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.github.jk1.dependency-license-report")
+    id("androidx.baselineprofile")
 }
 
 val keystorePropsFile = rootProject.file("keystore.properties")
@@ -43,6 +44,7 @@ android {
         targetSdk = 36
         versionCode = autoVersionCode
         versionName = autoVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_COMMIT", "\"${System.getenv("GITHUB_SHA") ?: "local"}\"")
 
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
@@ -119,7 +121,9 @@ android {
                 "proguard-rules.pro"
             )
             buildConfigField("boolean", "LOG_DEBUG", "false")
-            signingConfig = releaseSigningConfig
+            // Leave it unset when no keystore is configured: AGP produces an unsigned
+            // release, and the baseline-profile plugin can fall back to debug signing.
+            if (releaseSigningConfigured) signingConfig = releaseSigningConfig
         }
         debug {
             // Keep CI/test builds installable alongside the signed production app.
@@ -136,11 +140,11 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
 
-    // в… ABI splits вЂ” СѓРјРµРЅСЊС€Р°РµС‚ APK СЃ 60+ MB РґРѕ ~25 MB РЅР° arm64
-    // ABI-СЃРїР»РёС‚С‹ РЅРµР»СЊР·СЏ РІРєР»СЋС‡Р°С‚СЊ РІ С‚РѕРј Gradle-РІС‹Р·РѕРІРµ, РєРѕС‚РѕСЂС‹Р№ СЃРѕР±РёСЂР°РµС‚ App Bundle:
-    // AGP СЃ R8 (shrinkResources) РїР°РґР°РµС‚ РЅР° В«Multiple shrunk-resources files foundВ»,
-    // РµСЃР»Рё СЂСЏРґРѕРј СЃРѕ Р±Р°РЅРґР»РѕРј СЃРѕР±РёСЂР°СЋС‚СЃСЏ split-APK (issuetracker.google.com/402800800).
-    // AAB Рё С‚Р°Рє РґРµР»РёС‚СЃСЏ РїРѕ ABI РЅР° СЃС‚РѕСЂРѕРЅРµ Google Play, РїРѕСЌС‚РѕРјСѓ СЃРїР»РёС‚С‹ РЅСѓР¶РЅС‹ С‚РѕР»СЊРєРѕ РґР»СЏ APK.
+    // ABI-сплиты уменьшают APK: каждая архитектура получает только свой libbox.so.
+    // ABI-сплиты нельзя включать в том Gradle-вызове, который собирает App Bundle:
+    // AGP с R8 (shrinkResources) падает на «Multiple shrunk-resources files found»,
+    // если рядом с бандлом собираются split-APK (issuetracker.google.com/402800800).
+    // AAB и так делится по ABI на стороне Google Play, поэтому сплиты нужны только для APK.
     val buildingAppBundle = gradle.startParameter.taskNames.any {
         it.substringAfterLast(':').lowercase().startsWith("bundle")
     }
@@ -174,7 +178,10 @@ android {
             )
         }
         jniLibs {
-            useLegacyPackaging = false
+            // Compress native libraries in the direct APK: libbox.so is ~81 MB raw and
+            // ~27 MB deflated. The price is extraction on install, so the app occupies
+            // more disk after installation, but the download new users see is ~3x smaller.
+            useLegacyPackaging = true
         }
     }
 }
@@ -192,6 +199,22 @@ licenseReport {
 val generatedLicenseAssets = layout.buildDirectory.dir("generated/licenseAssets")
 
 android.sourceSets.getByName("main").assets.srcDir(generatedLicenseAssets)
+
+// baseline-profile plugin 1.5.0 creates nonMinified*/benchmark* build types in finalizeDsl
+// and copies an unresolved provider into their kotlin source dirs; KSP turns it into the
+// literal path "provider(?)". Drop that placeholder — real source dirs stay untouched.
+// shortcut: remove once the baseline-profile plugin or KSP stops exposing "provider(?)".
+androidComponents.finalizeDsl {
+    android.sourceSets
+        .filter { it.name.startsWith("nonMinified") || it.name.startsWith("benchmark") }
+        .forEach { sourceSet ->
+            sourceSet.kotlin.setSrcDirs(
+                sourceSet.kotlin.directories.filterNot {
+                    it.substringAfterLast('/').substringAfterLast('\\') == "provider(?)"
+                }
+            )
+        }
+}
 
 val syncDependencyLicenseAssets = tasks.register<Sync>("syncDependencyLicenseAssets") {
     dependsOn("generateLicenseReport")
@@ -211,7 +234,7 @@ tasks.named("preBuild") {
 }
 
 dependencies {
-    // Full sing-box-lx 1.14.4-lx.37 AAR with XHTTP and Go bridge classes.
+    // Full sing-box-lx 1.14.7-lx.48 AAR with XHTTP and Go bridge classes.
     implementation(files("libs/libbox.aar"))
 
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
@@ -237,6 +260,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation("androidx.security:security-crypto:1.1.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    baselineProfile(project(":baselineprofile"))
     implementation("com.jakewharton.timber:timber:5.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.yaml:snakeyaml:2.7")
@@ -244,6 +269,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlin:kotlin-test")
     testImplementation("org.json:json:20260814")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     implementation("androidx.core:core-ktx:1.18.0")
     // QR generation / decoding for subscription import and share. Pure Java, no Android deps,
     // so encode and decode round-trips are unit tested on the JVM.

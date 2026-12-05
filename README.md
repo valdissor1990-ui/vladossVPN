@@ -1,6 +1,6 @@
 # VPNProxy
 
-Android VPN-клиент на едином ядре **Sing-box / libbox 1.14.4** с VLESS/Reality (TCP, WS, gRPC, HTTPUpgrade, XHTTP через sing-box-lx), Hysteria2, TUIC и автоматическим выбором сервера.
+Android VPN-клиент на едином ядре **Sing-box / libbox 1.14.7** с VLESS/Reality (TCP, WS, gRPC, HTTPUpgrade, XHTTP через sing-box-lx), Hysteria2, TUIC и автоматическим выбором сервера.
 
 ## Брендинг
 
@@ -16,14 +16,15 @@ Android VPN-клиент на едином ядре **Sing-box / libbox 1.14.4**
 
 ## Возможности
 
-- **Протоколы:** VLESS + Reality (включая Vision flow и поддерживаемые upstream транспорты), Hysteria2 и TUIC
-- **XHTTP:** используется sing-box-lx 1.14.4-lx.35; транспорт XHTTP работает совместно с TLS/Reality
+- **Протоколы:** VLESS + Reality (включая Vision flow и поддерживаемые upstream транспорты), Hysteria2, TUIC, WireGuard (импорт `.conf`, включая WARP от wgcf)
+- **XHTTP:** используется sing-box-lx 1.14.7-lx.48; транспорт XHTTP работает совместно с TLS/Reality
+- **Deep links:** `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, `tuic://` открываются в приложении; подписка — через `vpnproxy://add?url=…`
 - **Единый процесс:** libbox запускается внутри процесса приложения; отдельного процесса `:singbox` нет
 - **TUN:** создаётся через `VpnService.Builder` из `PlatformInterface.openTun()`
 - **Split Tunneling:** режимы INCLUDE_SELECTED и EXCLUDE_SELECTED с исключением самого VPN-приложения
 - **UDP:** native UDP relay и маршрутизация через TUN
 - **Умный автовыбор:** latency/speed probes, скоринг и автопереключение
-- **Подписки:** base64, JSON, Clash YAML и URI `vless://`, `hysteria2://`, `hy2://`, `tuic://`
+- **Подписки:** base64, JSON, Clash YAML и URI `vless://`, `hysteria2://`, `hy2://`, `tuic://`; остаток трафика и срок из `subscription-userinfo`; свои HTTP-заголовки
 - **Безопасность:** EncryptedSharedPreferences, Android Keystore и маскировка UUID/ключей
 
 ## Быстрый старт
@@ -36,7 +37,7 @@ chmod +x scripts/download_libbox.sh
 ./gradlew assembleDirectRelease
 ```
 
-Полный `libbox.aar` скачивается скриптом из релиза `Leadaxe/sing-box-lx` `v1.14.4-lx.35`; SHA-256 проверяется до сборки, Go bridge-классы не удаляются. APK: `app/build/outputs/apk/direct/release/`.
+Полный `libbox.aar` скачивается скриптом из релиза `Leadaxe/sing-box-lx` `v1.14.7-lx.48`; SHA-256 проверяется до сборки, Go bridge-классы не удаляются. APK: `app/build/outputs/apk/direct/release/`.
 
 ## Архитектура
 

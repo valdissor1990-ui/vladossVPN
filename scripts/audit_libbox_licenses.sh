@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CORE_VERSION="1.14.4-lx.37"
-CRONET_GO_COMMIT="72c4e6f77628"
-CRONET_LIB_COMMIT="f5981756df23"
+CORE_VERSION="1.14.7-lx.48"
+CRONET_GO_COMMIT="ccefd17767e7"
+CRONET_LIB_COMMIT="2767273ce7ab"
 NAIVEPROXY_COMMIT="728f5e7f3bf2a5f22dfe54371cac23cd6bc0443d"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -22,8 +22,8 @@ export GOFLAGS="-tags=with_gvisor,with_quic,with_wireguard,with_utls,with_naive_
 
 cd "$WORK/sing-box-lx"
 # Fail if the upstream core tag changes the Cronet wrapper/binary pins without a notice review.
-grep -Fq "github.com/sagernet/cronet-go v0.0.0-20261125172323-72c4e6f77628" go.mod
-grep -Fq "github.com/sagernet/cronet-go/lib/android_arm64 v0.0.0-20261125171601-f5981756df23" go.mod
+grep -Fq "github.com/sagernet/cronet-go v0.0.0-20261126083600-ccefd17767e7" go.mod
+grep -Fq "github.com/sagernet/cronet-go/lib/android_arm64 v0.0.0-20261126082848-2767273ce7ab" go.mod
 
 # Resolve package graphs for all Android ABIs supported by gomobile. Do not use
 # the Linux runner's default GOOS/GOARCH: it would report Linux-only packages.
